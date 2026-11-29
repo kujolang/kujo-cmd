@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bound JSON reads in the standalone Command Code mod and reject linked configuration and telemetry files.
+
 - Bind MCP Watchdog credentials to the operator’s loopback origin and move Command Code telemetry replay into private application storage.
 
 - Isolate Kujo imports in trusted tool and service invocations.

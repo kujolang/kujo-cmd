@@ -37,19 +37,23 @@ async function spoolDirectory(project: string, create: boolean): Promise<string 
 	return directory;
 }
 
-async function readPending(path: string): Promise<object> {
+async function readBridgeJson(path: string, maxBytes: number) {
+	const before = await lstat(path);
+	if (!before.isFile() || before.nlink !== 1 || before.size > maxBytes) throw new Error('Expected a bounded regular JSON file');
 	const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
 	try {
 		const stat = await file.stat();
-		if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxSpoolBytes) throw new Error('Invalid Watchdog spool file');
-		const buffer = Buffer.alloc(maxSpoolBytes + 1);
+		if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes || stat.dev !== before.dev || stat.ino !== before.ino) {
+			throw new Error('JSON file changed before it was opened');
+		}
+		const buffer = Buffer.alloc(stat.size + 1);
 		let size = 0;
 		while (size < buffer.length) {
 			const {bytesRead} = await file.read(buffer, size, buffer.length - size, size);
 			if (!bytesRead) break;
 			size += bytesRead;
 		}
-		if (size !== stat.size) throw new Error('Watchdog spool file changed during replay');
+		if (size !== stat.size) throw new Error('JSON file changed during read');
 		return JSON.parse(buffer.subarray(0, size).toString('utf8'));
 	} finally {
 		await file.close();
@@ -113,11 +117,17 @@ async function deliver(url: URL, batch: object): Promise<{ok: boolean; retryable
 	}
 }
 
+async function readProjectConfig(project: string) {
+	const directory = join(project, '.kujo');
+	if (!(await lstat(directory)).isDirectory()) throw new Error('Kujo project configuration directory must be a real directory');
+	return readBridgeJson(join(directory, 'cmd.json'), 1024 * 1024);
+}
+
 async function recordingEnabled(project: string): Promise<boolean> {
 	if (process.env.KUJO_CMD_WATCHDOG === '0') return false;
 	if (process.env.KUJO_CMD_WATCHDOG === '1') return true;
 	try {
-		const config = JSON.parse(await readFile(join(project, '.kujo', 'cmd.json'), 'utf8'));
+		const config = await readProjectConfig(project);
 		return config?.schema === 'kujo.cmd.config/v1' && typeof config.profile === 'string' && config.profile.length > 0;
 	} catch { return false; }
 }
@@ -131,7 +141,7 @@ async function submit(project: string, batch: object): Promise<void> {
 		for (const name of files) {
 			const path = join(spoolRoot, name);
 			let pending: object;
-			try { pending = await readPending(path); }
+			try { pending = await readBridgeJson(path, maxSpoolBytes); }
 			catch { await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error; }); continue; }
 			const replay = await deliver(url, pending);
 			if (replay.ok || !replay.retryable) await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -157,7 +167,7 @@ function installationPath(): string {
 }
 
 async function runLedgerCommand(project: string, args: string[]): Promise<string> {
-	const installation = JSON.parse(await readFile(installationPath(), 'utf8'));
+	const installation = await readBridgeJson(installationPath(), 1024 * 1024);
 	const binary = installation.kujo_bin;
 	const source = installation.sources?.runledger?.path;
 	if (typeof binary !== 'string' || typeof source !== 'string') throw new Error('trusted Kujo CMD RunLedger installation is unavailable');
@@ -195,7 +205,7 @@ export default function (cmd: ModApi): void {
 			if (action === 'setup') return {message: await setupGuide()};
 			if (action !== 'status') return {message: `${action === 'help' ? '' : 'Unknown Kujo command.\n'}/kujo setup — installation instructions\n/kujo status — project configuration and tools visible in this session\nNo setup or model call runs automatically.`};
 			try {
-				const config = JSON.parse(await readFile(join(project, '.kujo', 'cmd.json'), 'utf8'));
+				const config = await readProjectConfig(project);
 				if (config.schema !== 'kujo.cmd.config/v1' || typeof config.profile !== 'string') throw new Error('Invalid Kujo project configuration; run kujo-cmd doctor.');
 				const tools = cmd.getActiveTools().filter(name => name.startsWith('mcp__kujo__'));
 				return {message: [

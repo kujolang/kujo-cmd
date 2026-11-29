@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { link, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createJiti } from "jiti";
@@ -58,6 +58,11 @@ test("status uses host workspace and actual session tools, and reports malformed
   assert.match((await host(project).call("status")).message, /Tools are not active/);
   await writeFile(config, "invalid JSON");
   assert.match((await h.call("status")).message, /Cannot read/);
+  await writeFile(config, Buffer.alloc(1024 * 1024 + 1, 32));
+  assert.match((await h.call("status")).message, /bounded regular JSON file/);
+  await writeFile(config, JSON.stringify({ schema: "kujo.cmd.config/v1", profile: "kujo.profile.review" }));
+  await link(config, join(project, "other.json"));
+  assert.match((await h.call("status")).message, /bounded regular JSON file/);
 });
 
 test("failed Kujo calls continue only once per run, without reacting to other tools", async (t) => {

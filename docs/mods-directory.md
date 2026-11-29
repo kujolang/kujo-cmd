@@ -70,7 +70,9 @@ is explicitly requested. Do not purge shared data still used by other projects.
 
 - Hooks record metadata-only session, subagent, and Kujo tool events only with
   valid project configuration or `KUJO_CMD_WATCHDOG=1`. `KUJO_CMD_WATCHDOG=0`
-  disables recording and replay. Unconfigured projects stay untouched.
+  disables recording and replay. Unconfigured projects stay untouched. The
+  projected mod reads up to 1 MiB of regular project configuration and rejects
+  linked project configuration files and directories.
 - Retryable delivery failures spool at most 100 batches per workspace in the
   private Kujo CMD data directory. Setup, update, and repair preserve the
   project ignore rule for legacy spools, which are excluded from replay.
