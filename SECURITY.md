@@ -27,6 +27,8 @@ preserve host, session, run, agent, model, tool, Ability, effect, policy,
 approval, and artifact identity. Approval consumption and keyed idempotency use
 cross-process file locking; duplicate concurrent execution fails closed.
 
+Muzzle receives the adapter’s policy and argument-validation settings before the end-of-options marker. Caller arguments after the workflow name are passed as workflow data.
+
 The MCP Watchdog transport and the Command Code mod's loopback transport connect
 directly. Authenticated MCP telemetry
 uses the operator-configured `KUJO_WATCHDOG_TELEMETRY_URL` origin, which defaults

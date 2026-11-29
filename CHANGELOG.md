@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Separate the enforced Muzzle run policy from literal workflow arguments.
+
 - Bound JSON reads in the standalone Command Code mod and reject linked configuration and telemetry files.
 
 - Bind MCP Watchdog credentials to the operator’s loopback origin and move Command Code telemetry replay into private application storage.

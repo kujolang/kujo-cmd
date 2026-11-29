@@ -9,6 +9,18 @@ import { isolatedKujoEnvironment, run } from "../lib/process.mjs";
 import { readLastLines } from "../lib/io.mjs";
 import { installLensBrowser, lensBrowserStatus } from "../lib/lens.mjs";
 
+test("Muzzle receives adapter policy before literal workflow arguments", async t => {
+  const project = await mkdtemp(join(tmpdir(), "kujo-muzzle-args-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await writeFile(join(project, "run"), "console.log(JSON.stringify(process.argv.slice(2)))");
+  const handler = handlers({ project, config: { kujo_bin: process.execPath, sources: { muzzle: { path: project } } } }).muzzle;
+  const result = await handler({ path: ".", workflow: "fixture", args: ["--label", "review"] }, {});
+  assert.deepEqual(result.structured, [
+    join(project, "muzzle.kujo"), "--interpreter", "--", "run",
+    "--json", "--policy", "enforce", "--validate-args", "--", "fixture", "--label", "review",
+  ]);
+});
+
 test("authenticated telemetry connects directly to the operator's Watchdog origin", async t => {
   let authorization;
   let proxyRequests = 0;
