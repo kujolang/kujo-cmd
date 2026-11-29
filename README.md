@@ -171,18 +171,20 @@ setup, or `KUJO_CMD_WATCHDOG=0` to disable it even in configured projects.
 Missing, unreadable, or malformed configuration disables recording by default.
 
 Records go to loopback Watchdog. Retryable delivery failures create a bounded
-queue of at most 100 batches under `.kujo/watchdog-spool/`; successful delivery
-does not create that directory. Setup, update, and repair add the narrow
-`/.kujo/watchdog-spool/` rule to the project's `.gitignore`, preserving existing
-rules. If opting in without setup, add that rule yourself. Pending batches
-are replayed only while recording is enabled. Uninstall retains the ignore
-rule so any remaining spool files stay ignored. It applies a one-shot
-Jidoka continuation when a Kujo MCP call fails. Set `KUJO_CMD_JIDOKA=0` to
+queue of at most 100 batches in the private Kujo CMD data directory, at
+`watchdog-spool/<workspace-hash>/`. Successful delivery needs no queue. Pending
+batches are replayed only while recording is enabled. Existing project-local
+`.kujo/watchdog-spool/` files stay on disk and are excluded from automatic replay.
+Setup, update, and repair retain the narrow ignore rule for those files.
+The mod applies a one-shot Jidoka continuation when a Kujo MCP call fails.
+Set `KUJO_CMD_JIDOKA=0` to
 disable that gate or `KUJO_CMD_WATCHDOG_URL` to select another HTTPS or
 loopback endpoint. Set `KUJO_CMD_RUNLEDGER=1` to opt into automatic local
 RunLedger start/finish records; it is off by default because it writes project
 run evidence. `WDG_API_AUTH_TOKEN` is read only at delivery time and is never
-written to telemetry or spool files.
+written to telemetry or spool files. For the explicit MCP telemetry Ability, set
+`KUJO_WATCHDOG_TELEMETRY_URL` when an authenticated local Watchdog uses an
+origin other than `http://127.0.0.1:7700`.
 
 Kujo CMD does not choose or proxy your model. Command Code can use any provider
 it supports, including Ollama. The live demos use `ollama/glm-5.3:cloud`.

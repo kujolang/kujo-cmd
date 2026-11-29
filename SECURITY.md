@@ -27,6 +27,12 @@ preserve host, session, run, agent, model, tool, Ability, effect, policy,
 approval, and artifact identity. Approval consumption and keyed idempotency use
 cross-process file locking; duplicate concurrent execution fails closed.
 
+The MCP Watchdog transport and the Command Code mod's loopback transport connect
+directly. Authenticated MCP telemetry
+uses the operator-configured `KUJO_WATCHDOG_TELEMETRY_URL` origin, which defaults
+to `http://127.0.0.1:7700`. The Command Code mod replays telemetry from an
+operator-owned, bounded queue outside the project.
+
 Lens browser dependencies are not installed implicitly. `kujo-cmd browser
 install` uses Lens's committed npm lockfile and pinned Playwright Chromium
 build, then verifies the resolved executable. Browser checks default to

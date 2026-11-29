@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +12,18 @@ const entry = resolve("assets/command-code/mods/kujo-command-bridge.ts");
 // Invalid delivery URL prevents network activity while exercising hook behavior.
 process.env.KUJO_CMD_WATCHDOG_URL = "invalid:";
 const { default: mod } = await createJiti(import.meta.url).import(entry);
+
+function privateSpool(t, project) {
+  const data = `${project}-private`;
+  const previous = process.env.KUJO_CMD_HOME;
+  process.env.KUJO_CMD_HOME = data;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.KUJO_CMD_HOME;
+    else process.env.KUJO_CMD_HOME = previous;
+    await rm(data, { recursive: true, force: true });
+  });
+  return join(data, "watchdog-spool", createHash("sha256").update(project).digest("hex"));
+}
 
 function host(cwd, tools = [], factory = mod) {
   const commands = new Map(); const events = new Map(); const hooks = [];
@@ -103,9 +117,10 @@ test("standalone projected bridge keeps the legacy setup path", async (t) => {
 test("Watchdog requires configuration or explicit opt-in, and honors opt-out", async (t) => {
   const project = await mkdtemp(join(tmpdir(), "kujo-mod-consent-"));
   t.after(() => rm(project, { recursive: true, force: true }));
+  const spool = privateSpool(t, project);
   const previous = process.env.KUJO_CMD_WATCHDOG_URL;
   const consent = process.env.KUJO_CMD_WATCHDOG;
-  process.env.KUJO_CMD_WATCHDOG_URL = "http://127.0.0.1:7700";
+  process.env.KUJO_CMD_WATCHDOG_URL = "https://watchdog.example";
   delete process.env.KUJO_CMD_WATCHDOG;
   t.after(() => {
     process.env.KUJO_CMD_WATCHDOG_URL = previous;
@@ -137,7 +152,6 @@ test("Watchdog requires configuration or explicit opt-in, and honors opt-out", a
   await writeFile(config, JSON.stringify({ schema: "kujo.cmd.config/v1", profile: "kujo.profile.review" }));
   await run();
   assert.ok(calls > 0);
-  const spool = join(project, ".kujo", "watchdog-spool");
   assert.equal((await readdir(spool)).length, 6);
   const before = calls;
   process.env.KUJO_CMD_WATCHDOG = "0";
@@ -155,9 +169,10 @@ test("Watchdog requires configuration or explicit opt-in, and honors opt-out", a
 test("Watchdog only creates spool on delivery failure, bounds it, and replays it", async (t) => {
   const project = await mkdtemp(join(tmpdir(), "kujo-mod-spool-"));
   t.after(() => rm(project, { recursive: true, force: true }));
+  const spool = privateSpool(t, project);
   const previousUrl = process.env.KUJO_CMD_WATCHDOG_URL;
   const previousConsent = process.env.KUJO_CMD_WATCHDOG;
-  process.env.KUJO_CMD_WATCHDOG_URL = "http://127.0.0.1:7700";
+  process.env.KUJO_CMD_WATCHDOG_URL = "https://watchdog.example";
   process.env.KUJO_CMD_WATCHDOG = "1";
   t.after(() => {
     process.env.KUJO_CMD_WATCHDOG_URL = previousUrl;
@@ -177,25 +192,56 @@ test("Watchdog only creates spool on delivery failure, bounds it, and replays it
   await run();
   assert.equal(delivered.length, 2);
   assert.deepEqual(await readdir(project), [], "successful delivery needs no spool directory");
+  await assert.rejects(readdir(spool), { code: "ENOENT" });
   status = 400;
   await run();
   assert.deepEqual(await readdir(project), [], "nonretryable failures must not spool");
   status = 503;
   await run();
-  const spool = join(project, ".kujo", "watchdog-spool");
   const batch = await readFile(join(spool, (await readdir(spool))[0]), "utf8");
-  await Promise.all(Array.from({ length: 100 }, (_, i) => writeFile(join(spool, `000-${i}.json`), batch)));
+  await Promise.all(Array.from({ length: 100 }, () => writeFile(join(spool, `1000000000000-${randomUUID()}.json`), batch)));
   await run();
   assert.equal((await readdir(spool)).length, 100);
   status = 200;
   delivered.length = 0;
+  const legacySpool = join(project, ".kujo", "watchdog-spool");
+  await mkdir(legacySpool, { recursive: true });
+  await writeFile(join(legacySpool, "old.json"), batch);
   await run();
   assert.equal(delivered.length, 102);
   assert.deepEqual(await readdir(spool), []);
+  assert.deepEqual(await readdir(legacySpool), ["old.json"]);
   for (const batch of delivered) {
     assert.deepEqual(batch.records[0].content, []);
     assert.equal(batch.records[0].privacy.content_mode, "off");
   }
+});
+
+test("the mod uses a direct connection for loopback telemetry", async t => {
+  const project = await mkdtemp(join(tmpdir(), "kujo-mod-direct-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  privateSpool(t, project);
+  let received = 0;
+  const server = createServer((request, response) => {
+    request.once("end", () => { received++; response.writeHead(200).end(); });
+    request.resume();
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const previousUrl = process.env.KUJO_CMD_WATCHDOG_URL;
+  const previousConsent = process.env.KUJO_CMD_WATCHDOG;
+  process.env.KUJO_CMD_WATCHDOG_URL = `http://127.0.0.1:${server.address().port}`;
+  process.env.KUJO_CMD_WATCHDOG = "1";
+  t.after(() => {
+    process.env.KUJO_CMD_WATCHDOG_URL = previousUrl;
+    if (previousConsent === undefined) delete process.env.KUJO_CMD_WATCHDOG;
+    else process.env.KUJO_CMD_WATCHDOG = previousConsent;
+  });
+  t.mock.method(globalThis, "fetch", () => assert.fail("loopback delivery must bypass the global dispatcher"));
+  const h = host(project);
+  h.events.get("run_start")({ type: "run_start", sessionId: "fixture" });
+  await h.hooks[0].onRunEnd();
+  assert.equal(received, 2);
 });
 
 test("setup ignore rule preserves content and line endings and is idempotent", async (t) => {

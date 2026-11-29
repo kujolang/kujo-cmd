@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind MCP Watchdog credentials to the operator’s loopback origin and move Command Code telemetry replay into private application storage.
+
 - Isolate Kujo imports in trusted tool and service invocations.
 - Bound MCP framing, active calls, command output and local Watchdog responses.
 - Stage installer replacements and reuse clean checkouts already at their pins.

@@ -71,9 +71,9 @@ is explicitly requested. Do not purge shared data still used by other projects.
 - Hooks record metadata-only session, subagent, and Kujo tool events only with
   valid project configuration or `KUJO_CMD_WATCHDOG=1`. `KUJO_CMD_WATCHDOG=0`
   disables recording and replay. Unconfigured projects stay untouched.
-- Retryable delivery failures spool at most 100 batches. Setup, update, and
-  repair add `/.kujo/watchdog-spool/` to `.gitignore`. Explicit opt-in without
-  setup requires adding the ignore rule yourself.
+- Retryable delivery failures spool at most 100 batches per workspace in the
+  private Kujo CMD data directory. Setup, update, and repair preserve the
+  project ignore rule for legacy spools, which are excluded from replay.
 - A failed Kujo MCP call permits one continuation per run. `KUJO_CMD_JIDOKA=0`
   disables it; it does not approve or automatically retry a mutating Ability.
 - RunLedger start/finish recording remains opt-in with `KUJO_CMD_RUNLEDGER=1`.

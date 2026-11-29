@@ -1,10 +1,12 @@
 import type {ModApi} from '@commandcode/harness';
 import {createHash, randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
+import {constants} from 'node:fs';
+import {request} from 'node:http';
 import {homedir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {mkdir, readFile, readdir, rename, unlink, writeFile} from 'node:fs/promises';
+import {lstat, mkdir, open, readFile, readdir, rename, unlink, writeFile} from 'node:fs/promises';
 import {promisify} from 'node:util';
 
 const execute = promisify(execFile);
@@ -12,6 +14,47 @@ const runLedgerEnabled = process.env.KUJO_CMD_RUNLEDGER === '1';
 const jidokaEnabled = process.env.KUJO_CMD_JIDOKA !== '0';
 // Kept in sync with package.json by the release test; this file also runs as a standalone projection.
 const packageVersion = '0.3.1';
+const spoolName = /^\d{13}-[a-f0-9-]{36}\.json$/;
+const maxSpoolBytes = 64 * 1024;
+
+function dataRoot(): string {
+	return resolve(process.env.KUJO_CMD_HOME || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'kujo', 'cmd'));
+}
+
+async function spoolDirectory(project: string, create: boolean): Promise<string | null> {
+	const home = dataRoot();
+	if (create) await mkdir(home, {recursive: true, mode: 0o700});
+	let directory = home;
+	for (const name of ['watchdog-spool', hash(project, 64)]) {
+		directory = join(directory, name);
+		if (create) await mkdir(directory, {mode: 0o700}).catch(error => { if (error.code !== 'EEXIST') throw error; });
+		const stat = await lstat(directory).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+		if (!stat) return null;
+		if (!stat.isDirectory() || (typeof process.getuid === 'function' && (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+			throw new Error('Watchdog spool requires a private directory');
+		}
+	}
+	return directory;
+}
+
+async function readPending(path: string): Promise<object> {
+	const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+	try {
+		const stat = await file.stat();
+		if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxSpoolBytes) throw new Error('Invalid Watchdog spool file');
+		const buffer = Buffer.alloc(maxSpoolBytes + 1);
+		let size = 0;
+		while (size < buffer.length) {
+			const {bytesRead} = await file.read(buffer, size, buffer.length - size, size);
+			if (!bytesRead) break;
+			size += bytesRead;
+		}
+		if (size !== stat.size) throw new Error('Watchdog spool file changed during replay');
+		return JSON.parse(buffer.subarray(0, size).toString('utf8'));
+	} finally {
+		await file.close();
+	}
+}
 
 function hash(value: string, length: number): string {
 	return createHash('sha256').update(value).digest('hex').slice(0, length);
@@ -25,13 +68,16 @@ function endpoint(): URL {
 	return url;
 }
 
-async function spool(spoolRoot: string, batch: object): Promise<void> {
-	await mkdir(spoolRoot, {recursive: true, mode: 0o700});
+async function spool(project: string, batch: object): Promise<void> {
+	const encoded = JSON.stringify(batch);
+	if (Buffer.byteLength(encoded) > maxSpoolBytes) throw new Error('Watchdog batch exceeds spool limit');
+	const spoolRoot = await spoolDirectory(project, true);
+	if (!spoolRoot) throw new Error('Watchdog spool is unavailable');
 	const finalPath = join(spoolRoot, `${Date.now()}-${randomUUID()}.json`);
 	const temporary = `${finalPath}.tmp`;
-	await writeFile(temporary, JSON.stringify(batch), {mode: 0o600, flag: 'wx'});
+	await writeFile(temporary, encoded, {mode: 0o600, flag: 'wx'});
 	await rename(temporary, finalPath);
-	const files = (await readdir(spoolRoot)).filter(name => name.endsWith('.json')).sort();
+	const files = (await readdir(spoolRoot)).filter(name => spoolName.test(name)).sort();
 	for (const name of files.slice(0, Math.max(0, files.length - 100))) await unlink(join(spoolRoot, name));
 }
 
@@ -40,8 +86,26 @@ async function deliver(url: URL, batch: object): Promise<{ok: boolean; retryable
 	const timer = setTimeout(() => controller.abort(), 2000);
 	try {
 		const token = process.env.WDG_API_AUTH_TOKEN;
-		const response = await fetch(url, {method: 'POST', redirect: 'error', signal: controller.signal, headers: {'Content-Type': 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {})}, body: JSON.stringify(batch)});
-		return {ok: response.ok, retryable: [401, 403, 408, 429].includes(response.status) || response.status >= 500};
+		const headers = {'Content-Type': 'application/json', ...(token ? {Authorization: `Bearer ${token}`} : {})};
+		const body = JSON.stringify(batch);
+		let status: number;
+		if (url.protocol === 'http:') {
+			// endpoint() has already restricted plaintext HTTP to loopback.
+			status = await new Promise<number>((resolve, reject) => {
+				const outgoing = request(url, {agent: false, method: 'POST', signal: controller.signal,
+					headers: {...headers, 'Content-Length': Buffer.byteLength(body)}}, response => {
+					response.destroy();
+					resolve(response.statusCode ?? 0);
+				});
+				outgoing.once('error', reject);
+				outgoing.end(body);
+			});
+		} else {
+			const response = await fetch(url, {method: 'POST', redirect: 'error', signal: controller.signal, headers, body});
+			await response.body?.cancel();
+			status = response.status;
+		}
+		return {ok: status >= 200 && status < 300, retryable: [0, 401, 403, 408, 429].includes(status) || (status >= 300 && status < 400) || status >= 500};
 	} catch {
 		return {ok: false, retryable: true};
 	} finally {
@@ -58,24 +122,24 @@ async function recordingEnabled(project: string): Promise<boolean> {
 	} catch { return false; }
 }
 
-async function submit(spoolRoot: string, batch: object): Promise<void> {
+async function submit(project: string, batch: object): Promise<void> {
 	let url: URL;
 	try { url = endpoint(); } catch { return; }
-	let files: string[];
-	try { files = await readdir(spoolRoot); } catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-		files = [];
-	}
-	for (const name of files.filter(value => value.endsWith('.json')).sort()) {
-		const path = join(spoolRoot, name);
-		let pending: object;
-		try { pending = JSON.parse(await readFile(path, 'utf8')); } catch { await unlink(path); continue; }
-		const replay = await deliver(url, pending);
-		if (replay.ok || !replay.retryable) await unlink(path);
-		else break;
+	const spoolRoot = await spoolDirectory(project, false).catch(() => null);
+	if (spoolRoot) {
+		const files = (await readdir(spoolRoot)).filter(value => spoolName.test(value)).sort().slice(0, 100);
+		for (const name of files) {
+			const path = join(spoolRoot, name);
+			let pending: object;
+			try { pending = await readPending(path); }
+			catch { await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error; }); continue; }
+			const replay = await deliver(url, pending);
+			if (replay.ok || !replay.retryable) await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+			else break;
+		}
 	}
 	const result = await deliver(url, batch);
-	if (!result.ok && result.retryable) await spool(spoolRoot, batch).catch(() => undefined);
+	if (!result.ok && result.retryable) await spool(project, batch).catch(() => undefined);
 }
 
 type RunState = {
@@ -89,8 +153,7 @@ type RunState = {
 };
 
 function installationPath(): string {
-	const dataRoot = process.env.KUJO_CMD_HOME || join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'kujo', 'cmd');
-	return join(dataRoot, 'installation.json');
+	return join(dataRoot(), 'installation.json');
 }
 
 async function runLedgerCommand(project: string, args: string[]): Promise<string> {
@@ -98,13 +161,16 @@ async function runLedgerCommand(project: string, args: string[]): Promise<string
 	const binary = installation.kujo_bin;
 	const source = installation.sources?.runledger?.path;
 	if (typeof binary !== 'string' || typeof source !== 'string') throw new Error('trusted Kujo CMD RunLedger installation is unavailable');
-	const result = await execute(binary, ['run', join(source, 'runledger.kujo'), '--interpreter', '--', ...args], {cwd: project, timeout: 30000, maxBuffer: 1024 * 1024});
+	const env: NodeJS.ProcessEnv = {...process.env, KUJO_ISOLATED_IMPORTS: '1'};
+	for (const key of Object.keys(env)) {
+		if (/^(KUJO_(MODULE_PATH|SCRIPT_ARGS(_JSON)?)|WDG_API_AUTH_TOKEN)$/i.test(key)) delete env[key];
+	}
+	const result = await execute(binary, ['run', join(source, 'runledger.kujo'), '--interpreter', '--', ...args], {cwd: project, env, timeout: 30000, maxBuffer: 1024 * 1024});
 	return result.stdout;
 }
 
 export default function (cmd: ModApi): void {
 	const project = resolve(cmd.cwd);
-	const spoolRoot = join(project, '.kujo', 'watchdog-spool');
 	const setupGuide = async () => {
 		// A package entry runs in assets/command-code/mods; the legacy copied file
 		// has no package there. Never execute a path obtained from project config.
@@ -163,7 +229,7 @@ export default function (cmd: ModApi): void {
 				producer: {name: 'kujo-cmd-command-code', version: '1.0.0', adapter_id: 'kujo.cmd.command-code.mod', adapter_version: '1.0.0', original_schema: 'command-code.agent-event'},
 				records: [{record_id: recordId, record_type: 'event', trace_id: state.traceId, observed_at: now, kind: name.includes('tool') ? 'tool' : name.includes('agent') ? 'agent' : 'workflow', name, status, source: {'watchdog.semantic_profile': 'watchdog.observability.v1', 'application.name': 'kujo-cmd', 'harness.name': 'command-code', 'instrumentation.name': 'kujo.cmd.command-code.mod', 'instrumentation.version': '1.0.0'}, references: refs, attributes: {...attributes, 'watchdog.outcome.code': outcome, 'watchdog.outcome.terminal': true}, content: [], privacy: {content_mode: 'off', policy_version: 'watchdog.privacy.v1', transformations: ['metadata_only']}}],
 			};
-			await submit(spoolRoot, batch);
+			await submit(project, batch);
 		});
 	};
 
