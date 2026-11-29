@@ -9,6 +9,39 @@ import { isolatedKujoEnvironment, run } from "../lib/process.mjs";
 import { readLastLines } from "../lib/io.mjs";
 import { installLensBrowser, lensBrowserStatus } from "../lib/lens.mjs";
 
+test("authenticated telemetry connects directly to the operator's Watchdog origin", async t => {
+  let authorization;
+  let proxyRequests = 0;
+  const target = createServer((request, response) => {
+    authorization = request.headers.authorization;
+    request.resume();
+    response.end(JSON.stringify({ status: "fixture-token" }));
+  });
+  const proxy = createServer((_request, response) => { proxyRequests++; response.writeHead(502).end(); });
+  for (const server of [target, proxy]) {
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+  }
+  const targetUrl = `http://127.0.0.1:${target.address().port}`;
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+  const script = `
+    import { handlers } from './lib/executor.mjs';
+    const deliver = handlers({ config: { sources: {} } }).watchdog_record;
+    for (const url of [process.env.HTTP_PROXY, process.env.KUJO_WATCHDOG_TELEMETRY_URL]) {
+      try { await deliver({ name: 'fixture', url }); }
+      catch (error) { console.log(error.code); }
+    }
+  `;
+  const result = await run(process.execPath, ["--input-type=module", "-e", script], { env: {
+    ...process.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: proxyUrl, http_proxy: proxyUrl, NO_PROXY: "", no_proxy: "",
+    KUJO_WATCHDOG_TELEMETRY_URL: targetUrl, WDG_API_AUTH_TOKEN: "fixture-token",
+  } });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["watchdog_destination_forbidden", "watchdog_credential_echo"]);
+  assert.equal(authorization, "Bearer fixture-token");
+  assert.equal(proxyRequests, 0);
+});
+
 test("Watchdog telemetry adapter emits accepted metadata-only canonical v2", async () => {
   let body = null;
   const server = createServer((request, response) => {
@@ -63,9 +96,11 @@ test("Lens accepts a headless-shell-only install but rejects a browser that cann
 });
 
 test("trusted child imports are isolated and a pre-cancelled command never launches", async (t) => {
-  const env = isolatedKujoEnvironment({ KUJO_MODULE_PATH:"fixture-path", KUJO_ISOLATED_IMPORTS:"0", WDG_PORT:"7700" });
+  const env = isolatedKujoEnvironment({ KUJO_MODULE_PATH:"fixture-path", KUJO_ISOLATED_IMPORTS:"0", KUJO_SCRIPT_ARGS:"fixture", KUJO_SCRIPT_ARGS_JSON:"[]", WDG_PORT:"7700" });
   assert.equal(env.KUJO_ISOLATED_IMPORTS, "1");
   assert.equal(env.KUJO_MODULE_PATH, undefined);
+  assert.equal(env.KUJO_SCRIPT_ARGS, undefined);
+  assert.equal(env.KUJO_SCRIPT_ARGS_JSON, undefined);
   assert.equal(env.WDG_PORT, "7700");
 
   const root = await mkdtemp(join(tmpdir(), "kujo-cmd-cancel-"));
