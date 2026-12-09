@@ -8,13 +8,14 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { resolveKujoBinary } from "@kujolang/kujo-runtime";
 import { loadCatalog } from "../lib/catalog.mjs";
 import { installSources } from "../lib/install.mjs";
 
 const exec = promisify(execFile); const cli = resolve("bin/kujo-cmd.mjs");
 
 test("setup, profiles, repair, and uninstall preserve unrelated host config", { timeout: 90_000 }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "kujo-cmd-setup-")); const project = join(root, "project"); const sources = join(root, "sources"); const home = join(root, "home"); const linkedRuntime = join(root, "kujo-runtime"); await mkdir(project); await mkdir(sources); await symlink(process.execPath, linkedRuntime);
+  const root = await mkdtemp(join(tmpdir(), "kujo-cmd-setup-")); const project = join(root, "project"); const sources = join(root, "sources"); const home = join(root, "home"); const linkedRuntime = join(root, "kujo-runtime"); await mkdir(project); await mkdir(sources); await symlink(resolveKujoBinary(), linkedRuntime);
   t.after(() => rm(root, { recursive: true, force: true }));
   const catalog = await loadCatalog();
   for (const source of catalog.sources) { await mkdir(join(sources, source.id, "skills"), { recursive: true }); }
@@ -50,6 +51,8 @@ test("setup, profiles, repair, and uninstall preserve unrelated host config", { 
   assert.equal(installation.schema, "kujo.cmd.installation/v1");
   assert.equal(Object.keys(installation.sources).length, catalog.sources.length);
   assert.equal((await lstat(installation.kujo_bin)).isSymbolicLink(), false);
+  const installedVersion = await exec(installation.kujo_bin, ["--version"]);
+  assert.match(installedVersion.stdout, /^kujo \d+\.\d+\.\d+/m);
   const mcp = JSON.parse(await readFile(join(project, ".mcp.json"), "utf8")); assert.ok(mcp.mcpServers.existing); assert.equal(mcp.mcpServers.kujo.transport, "stdio");
 
   // The activated binary can be the update source when npm's runtime is absent.
