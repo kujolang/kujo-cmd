@@ -30,7 +30,7 @@
     "test:provider": "node scripts/check-live-provider.mjs"
   },
   "dependencies": {
-    "@kujolang/kujo-runtime": "1.8.0"
+    "@kujolang/kujo-runtime": "1.11.0"
   },
   "publishConfig": {
     "access": "public"
