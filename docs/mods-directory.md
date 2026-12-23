@@ -13,7 +13,7 @@ From the project you want to use with Kujo:
 cmd mods add @kujolang/kujo-cmd
 ```
 
-For a reproducible installation, use `@kujolang/kujo-cmd@0.3.1`.
+For a reproducible installation, use `@kujolang/kujo-cmd@0.3.2`.
 Start Command Code, trust the project, and use `/kujo` or `/kujo status`.
 The registry entry is named `kujo-cmd`; its factory remains `kujo-command-bridge.ts`.
 
@@ -34,8 +34,8 @@ verify tool discovery. `kujo-cmd doctor` provides fuller local diagnostics.
 ## Install from npm
 
 ```sh
-cmd mods add @kujolang/kujo-cmd@0.3.1
-npx @kujolang/kujo-cmd@0.3.1 setup --mod-mode package
+cmd mods add @kujolang/kujo-cmd@0.3.2
+npx @kujolang/kujo-cmd@0.3.2 setup --mod-mode package
 ```
 
 Use 0.3.1 or newer for the project-configuration telemetry gate. The `/kujo setup`

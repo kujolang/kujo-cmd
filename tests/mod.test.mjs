@@ -114,7 +114,7 @@ test("standalone projected bridge keeps the legacy setup path", async (t) => {
   await projectCommandCodeAssets(project);
   const { default: projected } = await createJiti(import.meta.url).import(join(project, ".commandcode", "mods", "kujo-command-bridge.ts"));
   const guide = (await host(project, [], projected).call("setup")).message;
-  assert.match(guide, /npx @kujolang\/kujo-cmd@0\.3\.1 setup/);
+  assert.match(guide, /npx @kujolang\/kujo-cmd@0\.3\.2 setup/);
   assert.match(guide, /first run cmd mods add/);
 });
 

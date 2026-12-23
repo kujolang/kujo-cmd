@@ -13,7 +13,7 @@ const execute = promisify(execFile);
 const runLedgerEnabled = process.env.KUJO_CMD_RUNLEDGER === '1';
 const jidokaEnabled = process.env.KUJO_CMD_JIDOKA !== '0';
 // Kept in sync with package.json by the release test; this file also runs as a standalone projection.
-const packageVersion = '0.3.1';
+const packageVersion = '0.3.2';
 const spoolName = /^\d{13}-[a-f0-9-]{36}\.json$/;
 const maxSpoolBytes = 64 * 1024;
 

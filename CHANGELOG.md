@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 - 2026-12-23
+
+- Pin Kujo 1.11.0 and exercise it in setup tests.
 
 - Separate the enforced Muzzle run policy from literal workflow arguments.
 
