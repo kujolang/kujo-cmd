@@ -1,6 +1,6 @@
 {
   "name": "@kujolang/kujo-cmd",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Local-first Kujo Ability and Agent Skills integration for Command Code.",
   "type": "module",
   "bin": {
@@ -30,7 +30,7 @@
     "test:provider": "node scripts/check-live-provider.mjs"
   },
   "dependencies": {
-    "@kujolang/kujo-runtime": "1.11.0"
+    "@kujolang/kujo-runtime": "1.12.0"
   },
   "publishConfig": {
     "access": "public"

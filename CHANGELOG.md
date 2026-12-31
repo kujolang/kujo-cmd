@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 - 2026-12-31
+
+- Install the Kujo 1.12.0 runtime with Command Code integration.
+
 ## 0.3.2 - 2026-12-23
 
 - Pin Kujo 1.11.0 and exercise it in setup tests.
